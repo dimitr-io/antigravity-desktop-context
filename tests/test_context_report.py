@@ -3,6 +3,8 @@
 Run with: python -m unittest discover tests
 """
 
+from __future__ import annotations
+
 import importlib.util
 import json
 import os
@@ -339,6 +341,32 @@ class ReportTest(unittest.TestCase):
         lines = out.splitlines()
         self.assertEqual(lines[2], "Test Model · 300/200.0k tokens")  # stats above the grid
         self.assertTrue(lines[-3].startswith("□"))
+
+    def test_wal_without_shm_idle_and_active(self):
+        # WAL-mode DB closed cleanly with -shm and -wal removed (idle conversation)
+        self.db.conn.execute("PRAGMA journal_mode=WAL")
+        self.basic_steps()
+        self.db.generation([group(7, 42, ("0: USER_INPUT", 42))])
+        self.db.close()
+        for suffix in ("-shm", "-wal"):
+            p = Path(f"{self.db_path}{suffix}")
+            if p.exists():
+                p.unlink()
+        self.assertEqual(self.report()["by_name"]["User messages"], 42)
+
+        # WAL-mode DB with uncheckpointed -wal but missing -shm
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        cwm = m(f(1, 0), f(3, f(1, group(7, 99, ("0: USER_INPUT", 99)))))
+        data = m(f(1, f(9, f(10, cwm))))
+        conn.execute("INSERT INTO gen_metadata (idx, data) VALUES ((SELECT COUNT(*) FROM gen_metadata), ?)", (data,))
+        conn.commit()
+        conn.close()
+        shm = Path(f"{self.db_path}-shm")
+        if shm.exists():
+            shm.unlink()
+        self.assertEqual(self.report()["by_name"]["User messages"], 99)
 
 
 class FormatTest(unittest.TestCase):

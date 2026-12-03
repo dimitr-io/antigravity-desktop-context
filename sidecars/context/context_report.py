@@ -6,13 +6,17 @@ The CLI reads the live trajectory from memory; this script reads the same
 protobufs from the conversation database (`steps` and `gen_metadata` tables).
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import sys
+import tempfile
 from urllib.parse import unquote, urlparse
 
 # --- protobuf ----------------------------------------------------------------
@@ -671,9 +675,8 @@ def render(st: dict, model: str, system_files: list[tuple[str, int]], term_width
 # --- main --------------------------------------------------------------------
 
 
-def load(db_path: Path) -> tuple[list[Step], Msg | None]:
-    uri = "file:" + db_path.as_posix() + "?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
+def _query_db(uri: str) -> tuple[list[Step], Msg | None]:
+    conn = sqlite3.connect(uri, uri=True, timeout=5.0)
     try:
         rows = conn.execute("SELECT idx, step_type, status, metadata, step_payload FROM steps ORDER BY idx").fetchall()
         steps = [Step(pos, r[4] or b"", r[1], r[2], r[3]) for pos, r in enumerate(rows)]
@@ -681,6 +684,24 @@ def load(db_path: Path) -> tuple[list[Step], Msg | None]:
     finally:
         conn.close()
     return steps, (Msg(row[0]) if row else None)
+
+
+def load(db_path: Path) -> tuple[list[Step], Msg | None]:
+    resolved = db_path.resolve()
+    try:
+        return _query_db(f"{resolved.as_uri()}?mode=ro")
+    except sqlite3.OperationalError:
+        wal = Path(f"{resolved}-wal")
+        if not wal.exists() or wal.stat().st_size == 0:
+            return _query_db(f"{resolved.as_uri()}?mode=ro&immutable=1")
+        # Active WAL without readable -shm (e.g. idle/checkpoint race or sandbox):
+        # copy db + wal to an isolated temp dir so SQLite replays the WAL safely.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_db = Path(tmp) / resolved.name
+            shutil.copy2(resolved, tmp_db)
+            if wal.exists():
+                shutil.copy2(wal, Path(f"{tmp_db}-wal"))
+            return _query_db(tmp_db.as_uri())
 
 
 # Native context windows from the model catalog, which the CLI fetches from the server
