@@ -84,7 +84,9 @@
   .badge { font-size: 11px; color: #81c995; border: 1px solid color-mix(in srgb, #81c995 40%, transparent); border-radius: 999px; padding: 0 7px; white-space: nowrap; }
   .tel-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .tel-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
-  .tel-label { font-size: 11px; color: var(--dim); margin-bottom: 2px; }
+  .tel-label { font-size: 11px; color: var(--dim); margin-bottom: 2px; display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .tel-label > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tel-idle { font-size: 10.5px; color: var(--dim); white-space: nowrap; flex: none; }
   .tel-val { font-size: 16px; font-weight: 600; line-height: 1.25; }
   .tel-unit { font-size: 11.5px; font-weight: 400; color: var(--dim); margin-left: 2px; }
   .tel-sub { font-size: 11px; color: var(--dim); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -158,15 +160,40 @@
       <div class="group">${free}</div>${buffer}</section>`;
   }
 
+  function fmtIdle(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    if (s < 60) return `idle ${s}s`;
+    if (s < 3600) return `idle ${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return `idle ${h}h ${String(m).padStart(2, '0')}m`;
+  }
+
+  function idleText(lastTurnAt) {
+    return lastTurnAt > 0 ? fmtIdle(Date.now() / 1000 - lastTurnAt) : '';
+  }
+
+  function updateIdle() {
+    if (document.hidden) return;
+    const el = document.getElementById('tel-idle');
+    if (el && report?.telemetry?.last_turn_at > 0) {
+      el.textContent = idleText(report.telemetry.last_turn_at);
+    }
+  }
+
   function telemetry(r) {
     const t = r.telemetry;
     if (!t || (!t.cache && !t.speed)) return '';
     let cards = '';
     if (t.cache) {
       const c = t.cache;
-      const tip = `Last turn: ${fmtTok(c.cache_read_tokens)} cached + ${fmtTok(c.fresh_input_tokens)} uncached (${c.hit_pct.toFixed(1)}%). Session total: ${fmtTok(c.session_cache_read_tokens)} / ${fmtTok(c.session_input_tokens)} (${c.session_hit_pct.toFixed(1)}%) across ${t.turns} turn(s).`;
+      const idle = idleText(t.last_turn_at);
+      const lastAt = t.last_turn_at > 0
+        ? ` Last turn: ${new Date(t.last_turn_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`
+        : '';
+      const tip = `Last turn: ${fmtTok(c.cache_read_tokens)} cached + ${fmtTok(c.fresh_input_tokens)} uncached (${c.hit_pct.toFixed(1)}%). Session total: ${fmtTok(c.session_cache_read_tokens)} / ${fmtTok(c.session_input_tokens)} (${c.session_hit_pct.toFixed(1)}%) across ${t.turns} turn(s).${lastAt}`;
       cards += `<div class="tel-card" title="${esc(tip)}">
-        <div class="tel-label">Prompt cache</div>
+        <div class="tel-label"><span>Prompt cache</span>${idle ? `<span id="tel-idle" class="tel-idle num">${esc(idle)}</span>` : ''}</div>
         <div class="tel-val num">${c.hit_pct.toFixed(1)}%<span class="tel-unit">hit</span></div>
         <div class="tel-sub num">${fmtTok(c.cache_read_tokens)} hit · avg ${c.session_hit_pct.toFixed(1)}%</div>
       </div>`;
@@ -286,7 +313,10 @@
     }
   }
 
-  document.addEventListener('visibilitychange', refresh);
+  document.addEventListener('visibilitychange', () => {
+    updateIdle();
+    refresh();
+  });
 
   async function start() {
     if (window.sidecar && window.sidecar.getWorkspaceUris) {
@@ -298,6 +328,7 @@
     }
     refresh();
     setInterval(refresh, POLL_MS);
+    setInterval(updateIdle, 1000);
   }
   start();
 })();

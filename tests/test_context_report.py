@@ -364,6 +364,7 @@ class ReportTest(unittest.TestCase):
 
         tel = self.report()["telemetry"]
         self.assertEqual(tel["turns"], 2)
+        self.assertEqual(tel["last_turn_at"], 1015.0)
         self.assertEqual(tel["cache"], {
             "hit_pct": 90.0,
             "cache_read_tokens": 1800,
@@ -389,6 +390,16 @@ class ReportTest(unittest.TestCase):
     def test_telemetry_absent_without_model_usage(self):
         self.db.step(USER_INPUT, payload_field=P_USER, payload=user_input("hello"))
         self.assertIsNone(self.report()["telemetry"])
+
+    def test_telemetry_idle_timestamp_none_when_missing(self):
+        md_no_ts = m(f(9, usage(500, 100, 0)))
+        self.db.step(PLANNER_RESPONSE, metadata=md_no_ts, payload_field=P_PLANNER, payload=planner("a"))
+        self.assertIsNone(self.report()["telemetry"]["last_turn_at"])
+
+    def test_telemetry_idle_timestamp_fallback_to_stream_start(self):
+        md_stream_only = m(f(1, ts(2000)), f(6, ts(2002)), f(9, usage(100, 50, 400)))
+        self.db.step(PLANNER_RESPONSE, status=1, metadata=md_stream_only, payload_field=P_PLANNER, payload=planner("b"))
+        self.assertEqual(self.report()["telemetry"]["last_turn_at"], 2002.0)
 
 
 class FormatTest(unittest.TestCase):

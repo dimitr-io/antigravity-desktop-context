@@ -387,6 +387,7 @@ def collect_telemetry(steps: list[Step]) -> dict | None:
     total_in = 0
     total_cache_read = 0
     last_cache: dict | None = None
+    last_turn_at = 0.0
 
     stream_tok_sum = 0
     stream_sec_sum = 0.0
@@ -400,6 +401,10 @@ def collect_telemetry(steps: list[Step]) -> dict | None:
         usage = step.md.msg(9)
         if usage is None:
             continue
+
+        t_create = _ts(step.md.msg(1))
+        t_stream = _ts(step.md.msg(6))
+        t_done = _ts(step.md.msg(7))
 
         fresh_in = usage.int(2) + usage.int(4)  # uncached input + cache creation
         cache_read = usage.int(5)
@@ -417,9 +422,6 @@ def collect_telemetry(steps: list[Step]) -> dict | None:
 
         out_tok = usage.int(3)
         if step.status == STATUS_DONE and out_tok > 0:
-            t_create = _ts(step.md.msg(1))
-            t_stream = _ts(step.md.msg(6))
-            t_done = _ts(step.md.msg(7))
             e2e_sec = t_done - t_create if t_create > 0 and t_done > t_create else 0.0
             stream_sec = t_done - t_stream if t_stream > 0 and t_done > t_stream else 0.0
             ttft_sec = t_stream - t_create if t_create > 0 and t_stream >= t_create else None
@@ -446,11 +448,16 @@ def collect_telemetry(steps: list[Step]) -> dict | None:
                     "e2e_s": round(e2e_sec, 2) if e2e_sec > 0 else None,
                 }
 
+        turn_ts = t_done or t_stream or t_create
+        if (turn_in > 0 or out_tok > 0) and turn_ts > last_turn_at:
+            last_turn_at = turn_ts
+
     if not turns and last_speed is None:
         return None
 
     return {
         "turns": turns,
+        "last_turn_at": round(last_turn_at, 3) if last_turn_at > 0 else None,
         "cache": {
             **last_cache,
             "session_hit_pct": round(total_cache_read / total_in * 100.0, 1) if total_in > 0 else 0.0,
